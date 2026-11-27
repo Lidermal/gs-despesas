@@ -496,7 +496,7 @@ async function salvarUsuario() {
   const r = await post(d);
   busy--; b.disabled = false; b.textContent = 'Salvar';
   if (r && r.success) {
-    toast('Usuário atualizado.', 'success');
+    toast('Usuário atualizado.' + (r.recalculados ? ' ' + r.recalculados + ' lançamento(s) recalculado(s).' : ''), 'success');
     fechar('mUserEdit');
     const i = listaUsers.findIndex(x => String(x.login).toLowerCase() === String(r.user.login).toLowerCase());
     if (i !== -1) listaUsers[i] = r.user;
