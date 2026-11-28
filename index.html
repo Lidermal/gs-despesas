@@ -99,6 +99,14 @@ body.tv #titulo{font-size:2.5rem}
     <p class="text-[11px] text-slate-500">O suporte só poderá lançar horas entre a <b>data da saída</b> e a <b>data do evento</b>. A viagem aparece para cada técnico dentro da pasta da filial, na subpasta do posto.</p>
     <div class="flex justify-end gap-2"><button onclick="fechar('mEvento')" class="px-4 py-2 text-sm font-bold text-slate-500">Cancelar</button><button id="btnSalvarEv" onclick="salvarEvento()" class="px-4 py-2 text-sm font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded">Salvar</button></div>
   </div>
+  <!-- Tela de processamento: bloqueia o formulário enquanto o evento é salvo -->
+  <div id="evSalvando" style="display:none" class="absolute inset-0 bg-slate-900/60 backdrop-blur-sm items-center justify-center z-10">
+    <div class="bg-white rounded-2xl shadow-2xl px-8 py-6 text-center max-w-xs pop">
+      <i id="evSalvandoIcon" class="fa-solid fa-spinner fa-spin text-3xl text-emerald-600"></i>
+      <p id="evSalvandoTit" class="font-bold text-slate-800 mt-3"></p>
+      <p id="evSalvandoSub" class="text-xs text-slate-500 mt-1"></p>
+    </div>
+  </div>
 </div>
 
 <!-- MODAL ARQUIVOS (calendários anteriores) -->
@@ -411,16 +419,44 @@ function renderTecs() {
   });
   $('eCont').textContent = `(${tecSel.size})`;
 }
+let salvandoEv = false;
+function mostrarSalvandoEv(titulo, sub, ok) {
+  $('evSalvandoTit').textContent = titulo;
+  $('evSalvandoSub').textContent = sub || '';
+  const ic = $('evSalvandoIcon');
+  ic.className = ok ? 'fa-solid fa-circle-check text-3xl text-emerald-600' : 'fa-solid fa-spinner fa-spin text-3xl text-emerald-600';
+  $('evSalvando').style.display = 'flex';
+}
+const ocultarSalvandoEv = () => { $('evSalvando').style.display = 'none'; };
 async function salvarEvento() {
+  if (salvandoEv) return;   // já está processando: ignora novo clique
   let tipo = $('eTipo').value; if (tipo === 'Outros') tipo = $('eOutros').value.trim();
   const ev = { id: $('eId').value, filial: $('eFilial').value.trim().toUpperCase(), posto: $('ePosto').value.trim().toUpperCase(), tipo, dataEnvio: $('eEnvio').value, dataSaida: $('eSaida').value, dataEvento: $('eData').value, numViagem: $('eNum').value.trim(), equipe: [...tecSel].join(',') };
   if (!ev.filial || !ev.posto || !ev.tipo || !ev.dataEvento || !ev.dataSaida || !tecSel.size) return toast('Informe filial, posto, tipo, datas de saída/evento e ao menos um técnico.', 'error');
   if (ev.dataSaida > ev.dataEvento) return toast('A data da saída não pode ser depois da data do evento.', 'error');
-  const b = $('btnSalvarEv'); b.disabled = true; busy++;
-  const r = await post({ action: 'dashSalvarEvento', nivel: user.nivel, login: user.login, planilhaId: planId, evento: ev });
-  busy--; b.disabled = false;
-  if (r && r.success) { fechar('mEvento'); toast('Evento salvo. As viagens do suporte foram geradas/atualizadas.', 'success'); recarregar(); }
-  else toast((r && r.message) || 'Falha ao salvar.', 'error');
+  const b = $('btnSalvarEv');
+  salvandoEv = true; busy++;
+  b.disabled = true; b.classList.add('opacity-75', 'cursor-not-allowed');
+  b.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i>Salvando...';
+  mostrarSalvandoEv('Salvando evento...', 'Gerando/atualizando as viagens do suporte. Aguarde, não feche esta janela.');
+  toast('Salvando evento, aguarde...', 'info');
+  try {
+    let r;
+    try { r = await post({ action: 'dashSalvarEvento', nivel: user.nivel, login: user.login, planilhaId: planId, evento: ev }); }
+    finally { busy--; }
+    if (r && r.success) {
+      mostrarSalvandoEv('Evento salvo!', 'Atualizando o calendário...', true);
+      await recarregar();   // só fecha depois que o calendário já mostra o evento
+      fechar('mEvento');
+      toast('Evento salvo. As viagens do suporte foram geradas/atualizadas.', 'success');
+    } else {
+      toast((r && r.message) || 'Falha ao salvar. Verifique a conexão e tente novamente.', 'error');
+    }
+  } finally {
+    ocultarSalvandoEv();
+    b.disabled = false; b.classList.remove('opacity-75', 'cursor-not-allowed'); b.textContent = 'Salvar';
+    salvandoEv = false;
+  }
 }
 async function excluirEvento(id) {
   const e = eventos.find(x => x.id === id); if (!e) return;
