@@ -225,9 +225,39 @@ function statusEvento(ev) {
   return { txt: 'Pendente', cls: 'text-red-600' };
 }
 function nomeUsuario(login) { const u = usuarios.find(x => String(x.login).toLowerCase() === String(login).toLowerCase()); return u ? u.nome : login; }
-function primeiroNome(login) {
-  const n = String(nomeUsuario(login)).split(/[ .]/)[0];
-  return n.charAt(0).toUpperCase() + n.slice(1).toLowerCase();
+// Nome exibido na coluna "Equipe". Começa só com o primeiro nome; quando outro técnico teria o mesmo
+// rótulo (ex.: João Lucas e João Vitor), acrescenta o sobrenome aos envolvidos até ficarem diferentes.
+// Se ainda assim forem idênticos (homônimos exatos), acrescenta o login.
+let rotulos = {};
+const cap = t => t.charAt(0).toUpperCase() + t.slice(1).toLowerCase();
+function montarRotulos() {
+  const info = usuarios
+    .filter(u => !RX_GESTAO.test(u.nivel || '') && !/Monitor/i.test(u.nivel || ''))
+    .map(u => ({ login: String(u.login).toLowerCase(), tokens: String(u.nome).split(/[\s.]+/).filter(Boolean).map(cap) }))
+    .filter(a => a.tokens.length);
+  const k = {};
+  info.forEach(a => { k[a.login] = 1; });
+  const lab = a => a.tokens.slice(0, k[a.login]).join(' ');
+  for (let it = 0; it < 10; it++) {
+    const grupos = {};
+    info.forEach(a => { const c = norm(lab(a)); (grupos[c] = grupos[c] || []).push(a); });
+    let mudou = false;
+    Object.keys(grupos).forEach(c => {
+      if (grupos[c].length < 2) return;
+      grupos[c].forEach(a => { if (k[a.login] < a.tokens.length) { k[a.login]++; mudou = true; } });
+    });
+    if (!mudou) break;
+  }
+  const finais = {};
+  info.forEach(a => { const c = norm(lab(a)); finais[c] = (finais[c] || 0) + 1; });
+  const rot = {};
+  info.forEach(a => { rot[a.login] = lab(a) + (finais[norm(lab(a))] > 1 ? ' (' + a.login + ')' : ''); });
+  rotulos = rot;
+}
+function nomeExibicao(login) {
+  const l = String(login).toLowerCase();
+  if (rotulos[l]) return rotulos[l];
+  return cap(String(nomeUsuario(login)).split(/[ .]/)[0]);   // usuário que não é técnico / não carregado
 }
 
 // ===== sessão =====
@@ -282,7 +312,7 @@ async function iniciar() {
   $('uNome').textContent = user.nome + ' ' + user.sobrenome;
   $('sidebar').classList.toggle('hidden', !isGestao());
   $('lnkViagens').classList.toggle('hidden', isGestao() || isMonitor());
-  const u = await post({ action: 'getUsers' }); if (u && u.success) usuarios = u.users;
+  const u = await post({ action: 'getUsers' }); if (u && u.success) { usuarios = u.users; montarRotulos(); }
   await carregar();
   // dados prontos: agora sim troca a tela
   $('splash').classList.add('hidden');
@@ -337,7 +367,7 @@ function render() {
     if (mesAtual !== null && m !== mesAtual) html += `<tr><td colspan="${cols}" class="font-black py-1 bg-white">${MESES[m - 1]}</td></tr>`;
     mesAtual = m;
     const s = statusEvento(e);
-    const equipe = e.equipe.split(',').filter(Boolean).map(primeiroNome).join(' / ');
+    const equipe = e.equipe.split(',').filter(Boolean).map(nomeExibicao).join(' / ');
     const lock = g && e.fechada ? ' <i class="fa-solid fa-lock text-slate-400 text-xs" title="Viagem fechada"></i>' : '';
     html += `<tr class="fade-in bg-white font-semibold"><td class="px-3 py-2 font-black">${esc(e.filial)}</td><td class="px-3 py-2">${esc(e.posto)}</td><td class="px-3 py-2">${esc(e.tipo)}</td><td class="px-3 py-2 font-bold" style="background:#92d050">${fmt(e.dataEvento)}</td><td class="px-3 py-2 font-bold" style="background:#fff2cc">${fmt(e.dataEnvio)}</td><td class="px-3 py-2 font-bold">${esc(equipe)}</td><td class="px-3 py-2 font-bold" style="background:#ffc000">${fmt(e.dataSaida)}</td><td class="px-3 py-2 font-bold ${s.cls}">${esc(s.txt)}${lock}</td>`;
     if (g) html += `<td class="px-3 py-2 font-mono text-xs">${esc(e.numViagem || '-')}</td><td class="px-3 py-2 whitespace-nowrap">
@@ -441,12 +471,12 @@ async function excluirPlanilha(id) {
 
 // ===== criar usuário =====
 function abrirUsuario() { ['uNomeN','uSobN','uSenha'].forEach(i => $(i).value = ''); $('mUser').classList.remove('hidden'); }
-async function atualizarListaUsuariosBase() { const u = await post({ action: 'getUsers' }); if (u && u.success) usuarios = u.users; }
+async function atualizarListaUsuariosBase() { const u = await post({ action: 'getUsers' }); if (u && u.success) { usuarios = u.users; montarRotulos(); } }
 async function criarUsuario() {
   const d = { action: 'dashCriarUsuario', nivel: user.nivel, nome: $('uNomeN').value, sobrenome: $('uSobN').value, senha: $('uSenha').value, equipe: $('uEquipe').value, nivelNovo: $('uNivel').value };
   if (!d.nome || !d.sobrenome || !d.senha) return toast('Preencha nome, sobrenome e senha.', 'error');
   const r = await post(d);
-  if (r && r.success) { toast('Usuário criado: ' + r.login, 'success'); fechar('mUser'); atualizarListaUsuariosBase(); }
+  if (r && r.success) { toast('Usuário criado: ' + r.login, 'success'); fechar('mUser'); atualizarListaUsuariosBase().then(recarregar); }
   else toast((r && r.message) || 'Erro ao criar.', 'error');
 }
 
